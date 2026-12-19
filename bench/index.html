@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>E46 • Bench</title><link rel="stylesheet" href="/ui.css"><script defer src="/bench.js"></script></head>
+<body><main><header><b><i></i>E46</b><span>PICO 2 W · BENCH</span><a href="/">Garage</a></header>
+<h1>Start simulator</h1><p>LED demonstration only. This screen cannot send commands to the car.</p>
+<div id="monitor"><div><small id="source">BROWSER SIMULATION</small><h2 id="phase" role="status">Idle</h2></div><button id="stop">Stop</button></div>
+<h2>Simulated conditions</h2>
+<div id="conditions"></div><p id="hint"></p>
+<div class="grid"><button class="blue" id="play">Run 30 s demo</button><button id="usb">Connect Pico</button></div>
+<p id="note" role="status">For real LEDs, use Chrome or Edge on the laptop and select the Pico USB port only.</p>
+<p><a href="/wiring.png">View bench wiring diagram</a> · <a href="/factory.png">BMW factory circuits</a></p><details><summary>Bench wiring and firmware</summary><p>Unplug USB before wiring. Use a separate 330 Ω resistor for each LED. GP16 red, GP17 amber, GP18 green. Connect each GPIO through its resistor to the long LED leg and the short leg to GND.</p><p>Connect each normally open button between GND and one pin. GP2 toggles Park, GP3 bonnet closed, GP4 brake released, GP5 runs the demo, GP6 stops it. USB power only. Keep disconnected from the car.</p><p>With MicroPython for Pico 2 W installed, save <a href="/bench-main.py" download="main.py">main.py</a> to the board using Thonny. Back up existing files first. Close Thonny and reconnect USB.</p></details>
+</main></body></html>

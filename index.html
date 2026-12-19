@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E46 • Garage</title><link rel="stylesheet" href="/ui.css"><script defer src="/ui.js"></script></head>
+<body><main>
+<header><b><i></i>E46</b><span>GARAGE REMOTE</span><a href="/bench">Pico bench</a></header>
+<section id="panel">
+<div class="bar"><span id="cable"></span><span id="sample"></span></div>
+<div id="battery"><strong id="volts">— V</strong><span id="charge">Checking supply…</span></div>
+<div id="batteryAlert" role="alert" hidden></div>
+<div id="monitor"><div><small id="activity">STATUS</small><div id="result" role="status">Connecting…</div></div><button id="stop">Stop</button></div>
+<nav><button class="selected">Diagnostics</button><button>Body</button><button>Lights</button></nav>
+<article><h2>Diagnostics</h2><div id="checks" class="grid"></div>
+<label><input type="checkbox" id="live" checked> Monitor battery every 10 seconds</label>
+<p>Voltage suggests charging at 13.2–14.9 V. Warning at 12.2 V or below. Loads can lower the reading. Monitoring runs while this page is visible.</p></article>
+<article hidden><h2>Windscreen</h2>
+<p>Park with ignition II and the stalk off. Wet the glass first. Keep hands clear and check the blades are free.</p>
+<div class="row"><span>Front wipers<br><small>10 s maximum</small></span><button id="wipe" data-lamp="screen:wipe" role="switch" aria-label="Front wipers" aria-checked="false">Off</button></div>
+<div class="row"><span>Screen wash<br><small>One short spray</small></span><button id="wash">Spray</button></div>
+<p>Spraying may also start the wipers. Allow the blades to park.</p>
+<div class="row"><span>Alarm siren<br><small>One short chirp · unlocked only</small></span><button id="toot">Toot</button></div>
+<h2>Central locking</h2><p>Keep your keys with you. Lock chirps once. Unlock chirps twice. Both act immediately.</p><div id="doors" class="grid"></div>
+<h2>Windows &amp; sunroof</h2><p>Park beside the physical switches. Watch the car and keep openings clear. Anti-pinch is unverified. Check passenger glass visually.</p>
+<div id="panes"></div></article>
+<article hidden><h2>Lights</h2>
+<p>These switches operate the car directly. Park off road with the engine off, ignition II and dial at 0. Keep beams clear of people and traffic.</p>
+<div id="lights"></div>
+<p>One light group at a time. On means requested. Off releases app control. Leaving this screen requests release.</p></article>
+<details><summary>Session log</summary><pre id="log"></pre></details>
+<p>Leaving the page requests a stop. A lost connection can prevent release. Keep the cable connected and verify the car before driving.</p>
+</section></main></body></html>

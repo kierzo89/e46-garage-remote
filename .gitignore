@@ -1,0 +1,14 @@
+.private/
+__pycache__/
+
+ECU-backups/
+MS43-identification.txt
+99-e46-hx.rules
+e46-lan.service
+*.log
+*.pem
+*.key
+*.bin
+*.rom
+*.dump
+.env*

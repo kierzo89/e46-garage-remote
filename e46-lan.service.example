@@ -1,0 +1,14 @@
+[Unit]
+Description=E46 LAN remote on trusted Wi-Fi
+
+[Service]
+WorkingDirectory=%h/e46-garage-remote
+ExecStart=/usr/bin/python3 "%h/e46-garage-remote/server.py"
+Environment=E46_WIFI_UUID=YOUR_NETWORKMANAGER_PROFILE_UUID
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
