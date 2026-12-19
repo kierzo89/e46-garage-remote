@@ -1,0 +1,17 @@
+[package]
+name = "ms4x-ds2"
+description = "DS2 (BMW K-line) protocol core: MS42/MS43, GS20, E46 body modules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "ms4x_ds2"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+libc.workspace = true
+serialport.workspace = true

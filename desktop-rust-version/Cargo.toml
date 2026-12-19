@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = ["crates/ds2-core", "crates/ds2-cli", "crates/e46-desktop"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+libc = "0.2"
+# No libudev: port listing scans /sys/class/tty, keeping builds free of
+# system libraries.
+serialport = { version = "4", default-features = false }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

@@ -1,0 +1,16 @@
+[package]
+name = "e46-desktop"
+description = "E46 desktop app: DME/GS20 read and write, dump library, body controls"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.95"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ms4x-ds2 = { path = "../ds2-core" }
+anyhow.workspace = true
+serialport.workspace = true
+# OpenGL (glow) instead of the default wgpu: far fewer dependencies, and
+# Mesa provides it everywhere, including a Raspberry Pi.
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "wayland", "x11", "clipboard"] }
