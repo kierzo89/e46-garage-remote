@@ -2,6 +2,7 @@ import tempfile,threading,unittest
 from unittest.mock import patch,MagicMock
 import ms43_store as m
 
+@unittest.skipUnless((m.LIB/'MS43-7545150-430066-calibration-only.bin').is_file(), 'Private calibration fixture required')
 class Studio(unittest.TestCase):
     def setUp(self):
         self.data=(m.BASE/'ECU-backups/MS43-7545150-430066-calibration-only.bin').read_bytes()
@@ -51,6 +52,7 @@ class Protocol(unittest.TestCase):
         self.assertEqual(port.write.call_count,4)
         with self.assertRaises(ValueError):m.block(port,0xe000,1)
 
+@unittest.skipUnless((m.LIB/'MS43-7545150-430066-calibration-only.bin').is_file(), 'Private calibration fixture required')
 class FullBackup(unittest.TestCase):
     def test_full_image_resume(self):
         import struct

@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parent / '.private/ediabas'
 SHA = '8c4714d638de8e9d765a86eec9746495883366d21126a454ab2ef28279e3a523'
 
 def decode(reply):
+    m.require(bool(m.IDENT),'Missing MS43-identification.txt.')
     m.require(reply == m.IDENT and reduce(xor, reply) == 0, 'Unexpected MS43 identification reply')
     binary = (ROOT/'MS43/ms430ds0.prg').read_bytes()
     m.require(hashlib.sha256(binary).hexdigest() == SHA, 'MS430DS0.prg checksum mismatch')

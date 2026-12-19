@@ -10,6 +10,7 @@ class Files(TestCase):
         self.addCleanup(tmp.cleanup)
         self.addCleanup(mock.patch.stopall)
         source=m.LIB/'MS43-7545150-430066-calibration-only.bin'
+        if not source.is_file(): self.skipTest("Private calibration fixture required")
         self.cal=source.read_bytes()
         mock.patch.object(m,'LIB',Path(tmp.name)).start()
         mock.patch.object(m,'connect',side_effect=AssertionError('No hardware access')).start()

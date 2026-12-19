@@ -2,6 +2,7 @@ import unittest
 import ms43_profile
 import ms43_store as store
 
+@unittest.skipUnless((store.LIB/'MS43-7545150-430066-calibration-only.bin').is_file(), 'Private calibration fixture required')
 class Profile(unittest.TestCase):
     def test_saved_calibration(self):
         data = (store.LIB/'MS43-7545150-430066-calibration-only.bin').read_bytes()

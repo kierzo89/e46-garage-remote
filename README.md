@@ -62,3 +62,5 @@ Rehearse local write checks an image against an existing SHA-256 record, writes 
 Restore calibration to file requires a complete 512 KiB masked backup for firmware 430066 and the original 64 KiB calibration with its recorded digest. It creates a new local copy with the original calibration, checks the CRCs and supplemental monitor word sums, and checks all other bytes are unchanged. It never overwrites the inputs or corrects checksums. It rejects mismatches. Only synthetic full images have been tested. No report certifies a file for installation.
 
 These operations do not exercise ECU programming, electrical supply, interrupted-write recovery or a physical ECU read-back. The app has no live programming backend.
+
+Private MS43 identification data, calibration backups and third-party runtime files are excluded. MS43 identification-dependent reads require a verified local MS43-identification.txt file. Tests requiring the original calibration skip when it is absent.

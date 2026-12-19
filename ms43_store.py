@@ -13,7 +13,8 @@ import e46
 BASE=Path(__file__).resolve().parent
 LIB=BASE/'ECU-backups'
 LEGACY=BASE/'.private/ms43/20261218-171451'
-IDENT=bytes.fromhex((BASE/'MS43-identification.txt').read_text().splitlines()[-1])
+IDENT_PATH=BASE/'MS43-identification.txt'
+IDENT=bytes.fromhex(IDENT_PATH.read_text().splitlines()[-1]) if IDENT_PATH.is_file() else None
 SECTIONS=[('Calibration',0x70000,0x70000,65536),('Boot',0,0,57344),('Program',0x90000,0x10000,393216)]
 def require(condition,msg):
     if not condition:raise ValueError(msg)
@@ -120,6 +121,7 @@ def block(port,address,n):
     raise IOError('No valid reply. Check ignition and adapter, then resume.')
 
 def identify(port):
+    require(bool(IDENT),'Missing MS43-identification.txt. Read blocked.')
     reply=e46.body_request(port,b'\0',lambda _:None,18)
     require(reply==IDENT,'ECU identity changed. Read blocked.')
     require(block(port,0xeffba,6)==b'430066','Firmware mismatch. Read blocked.')
