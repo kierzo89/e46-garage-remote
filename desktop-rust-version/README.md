@@ -27,8 +27,8 @@ with FF) follow `ms43_store.py`, which read the real car.
 
 ## Status
 
-Everything has been tested against the simulator, and the app on a virtual
-display. **Nothing in this Rust version has been run on the car yet.**
+The GS8.60.4 calibration read passed two matching live reads and a CRC check.
+Full GS8.60.4 reads and VIN detection have only been tested offline.
 
 | | Where the logic comes from | Confidence |
 |---|---|---|
@@ -37,7 +37,8 @@ display. **Nothing in this Rust version has been run on the car yet.**
 | MS43 checksums | BMWeb; matches `ms43_store.py` / `ms43_offline.py` offsets | cross-checked against two implementations |
 | MS43 calibration **write** | BMWeb (`ms43-stock.js`) | **only ever run against an emulator, here and upstream** |
 | GS20 read, write, 125000 baud | BMWeb-Flasher | verified on a car by its author, not by this app |
-| GS8.60.4, DSC, IKE | DS2 ident / fault memory | flash and coding not implemented |
+| GS8.60.4 | 20C0 read-only backups | 64 KiB tested on one car, 512 KiB simulated |
+| DSC, IKE | DS2 ident / fault memory | flash and coding not implemented |
 
 Check your gearbox before using GS20 functions. E46 automatics have either a
 GS20 (GM 5L40-E) or a GS8.60.4 (ZF 5HP19), and both answer at 0x32. The app
@@ -189,7 +190,7 @@ packaging/           desktop entry, icon, udev example
 ```
 
 The `test` stage runs:
-- **`cargo fmt`, clippy with warnings as errors, and 71 unit and
+- **`cargo fmt`, clippy with warnings as errors, and unit and
   integration tests.** These cover framing, link retries and echo, the
   baud switch, MS43/GS20 checksums against reference vectors, every flash
   region, GS20 and MS43 write round trips, signal handling (including a
@@ -214,3 +215,53 @@ The protocol details come from public, open-source work:
 Nothing comes from the closed-source MS4X Flasher.
 
 Licence: GPL-3.0-or-later (`LICENSE`), for this folder.
+
+## GS8.60.4 backups (read only)
+
+For BMW 7522980, hardware 2H, software B223K_0520C0. Connect the cable,
+open Read / Write and choose Bosch GS8.60.4 under Read from the car.
+
+| Region | Flash addresses | Contents | Estimated time for both passes |
+|---|---|---|---|
+| cal | 0x70000–0x7FFFF | 64 KiB calibration | 13 minutes |
+| full | 0x00000–0x7FFFF | 512 KiB loader, service area, firmware and calibration | 105 minutes |
+
+The full read is experimental. Only cal has been verified on the car.
+Use stable vehicle power, ignition II, engine off and mains power for the computer.
+Keep it awake and the cable connected. Stop cancels the transfer. An interrupted
+read must start over. Select Read from car, then use Dumps to verify or export.
+Store the file privately because the service area can contain unit identifiers.
+
+Both passes use 16-byte DS2 reads at 9600 baud. The app requires matching
+bytes across the entire image, including areas outside the CRC ranges.
+Refused or short reads stop the backup. There is no padding. Full images require
+the expected 20C0 program and calibration labels and three CRC-16/XMODEM checks.
+
+| Component | Inclusive range | Big-endian CRC location |
+|---|---|---|
+| Loader | 0x00000–0x043FF | 0x05FFE |
+| Program | 0x08000–0x6FF7B | 0x6FFFE |
+| Calibration | 0x70000–0x7FFCD | 0x7FFFE |
+
+See the [20C0 layout](https://github.com/therudywolf/gs860-5hp19/blob/main/docs/en/11-gs8604-20c0.md).
+This backup covers flash only. Separate EEPROM and adaptation data are outside
+its scope. No GS8.60.4 write or restore function is provided.
+Run offline transport tests with `python3 scripts/test_gs8604.py target/debug/ds2`.
+
+## Vehicle VIN
+
+Read VIN on connect is enabled by default for serial connections. It attempts
+OBD Mode 09 PID 02 before DS2, which adds several seconds. Disable the checkbox
+before connecting to skip this step. If no complete VIN is available, use
+Car & modules → Manual VIN → Use for this connection. The app checks the
+17-character format. Confirm it against the vehicle before relying on it.
+Disconnect before changing vehicles. The session VIN clears on disconnect.
+
+New desktop reads and automatic pre-write backups store the VIN and its source
+in the dump's local meta.txt. The VIN suffix appears in Dumps, with the full
+VIN in the details. For an older untagged dump you know belongs to this car,
+select it and choose Assign connected VIN. Imported files are never automatically
+attributed to the current connection. The VIN is a label, not proof of origin.
+
+Export keeps the binary unchanged. Export with VIN includes the full VIN in
+the filename when exporting to a folder. Keep VIN-labelled files private.

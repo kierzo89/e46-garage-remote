@@ -4,6 +4,7 @@
 //! car.
 
 mod protect;
+mod vin;
 mod worker;
 
 use eframe::egui::{self, Color32, RichText};
@@ -41,6 +42,10 @@ struct App {
     ports: Vec<String>,
     conn: Conn,
     connected: Option<String>,
+    vin: String,
+    vin_source: String,
+    vin_input: String,
+    lookup_vin: bool,
     modules: Vec<ModuleInfo>,
 
     activity: Activity,
@@ -126,6 +131,10 @@ impl App {
             ports: protect::ports(),
             conn: Conn::Simulator,
             connected: None,
+            vin: String::new(),
+            vin_source: String::new(),
+            vin_input: String::new(),
+            lookup_vin: true,
             modules: vec![],
             activity: Activity::Idle,
             activity_what: String::new(),
@@ -173,7 +182,7 @@ impl App {
         }
         if simulate {
             app.conn = Conn::Simulator;
-            app.send(Job::Connect(Conn::Simulator));
+            app.send(Job::Connect(Conn::Simulator, false));
         }
         Ok(app)
     }
@@ -210,9 +219,17 @@ impl App {
     fn drain(&mut self, ctx: &egui::Context) {
         while let Ok(e) = self.events.try_recv() {
             match e {
+                Event::Vin(v, source) => {
+                    self.vin_input = v.clone();
+                    self.vin = v;
+                    self.vin_source = source;
+                }
                 Event::Connected(l) => self.connected = Some(l),
                 Event::Disconnected => {
                     self.connected = None;
+                    self.vin.clear();
+                    self.vin_input.clear();
+                    self.vin_source.clear();
                     self.modules.clear();
                     self.voltage = None;
                 }
@@ -311,7 +328,7 @@ impl App {
                         let ready = !self.busy();
                         if ui.add_enabled(ready, egui::Button::new(RichText::new("Connect").strong())).clicked() {
                             let c = self.conn.clone();
-                            self.send(Job::Connect(c));
+                            self.send(Job::Connect(c,self.lookup_vin));
                         }
                         if ui.button("Rescan").on_hover_text("Look for cables again").clicked() {
                             self.ports = protect::ports();
@@ -342,6 +359,24 @@ impl App {
                 );
             });
         });
+        if let Some(c) = &self.connected {
+            if c != &Conn::Simulator.label() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong("Vehicle VIN");
+                    if self.vin.is_empty() {
+                        ui.weak("Unavailable • enter it under Car & modules");
+                    } else {
+                        ui.monospace(&self.vin);
+                        ui.weak(format!("{} • saved with new dumps", self.vin_source));
+                    }
+                });
+            }
+        } else if matches!(self.conn, Conn::Serial(_)) {
+            ui.checkbox(
+                &mut self.lookup_vin,
+                "Read VIN on connect (OBD, adds up to 15 seconds)",
+            );
+        }
     }
 
     fn ui_status(&mut self, ui: &mut egui::Ui) {
@@ -433,6 +468,36 @@ impl App {
 
     fn ui_car(&mut self, ui: &mut egui::Ui) {
         ui.heading("Car & modules");
+        if self.connected.is_some() && self.conn != Conn::Simulator && self.vin_source != "OBD" {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Manual VIN");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.vin_input)
+                        .desired_width(195.0)
+                        .hint_text("17 characters"),
+                );
+                let v = self.vin_input.trim().to_ascii_uppercase();
+                if ui
+                    .add_enabled(
+                        !self.busy() && vin::valid(&v) && v != self.vin,
+                        egui::Button::new("Use for this connection"),
+                    )
+                    .clicked()
+                {
+                    self.send(Job::SetVin(v.clone()));
+                }
+                if !self.vin.is_empty()
+                    && ui
+                        .add_enabled(!self.busy(), egui::Button::new("Clear VIN"))
+                        .clicked()
+                {
+                    self.send(Job::SetVin(String::new()));
+                }
+                if !v.is_empty() && !vin::valid(&v) {
+                    ui.colored_label(AMBER, "Use 17 letters or digits, excluding I, O and Q.");
+                }
+            });
+        }
         warn_box(
             ui,
             AMBER,
@@ -547,7 +612,7 @@ impl App {
                 egui::ComboBox::from_id_salt("rf")
                     .selected_text(profile(self.read_family).label)
                     .show_ui(ui, |ui| {
-                        for f in [Family::Ms43, Family::Ms42, Family::Gs20] {
+                        for f in [Family::Ms43, Family::Ms42, Family::Gs20, Family::Gs8604] {
                             if ui
                                 .selectable_value(&mut self.read_family, f, profile(f).label)
                                 .changed()
@@ -579,7 +644,11 @@ impl App {
                 ui.end_row();
                 ui.label("Options");
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.read_verify, "Read twice and compare");
+                    if self.read_family == Family::Gs8604 {
+                        ui.label("Read twice and verify CRC • 9600 baud • read only");
+                    } else {
+                        ui.checkbox(&mut self.read_verify, "Read twice and compare");
+                    }
                     if p.fast_baud.is_some() {
                         ui.checkbox(&mut self.read_fast, "125000 baud");
                     } else {
@@ -596,7 +665,17 @@ impl App {
                 ui.end_row();
             });
         if let Some(r) = profile(self.read_family).region(&self.read_region) {
-            let secs = r.len as f32 / 120.0 * 0.18 * if self.read_verify { 2.0 } else { 1.0 };
+            let secs = if self.read_family == Family::Gs8604 {
+                ui.colored_label(AMBER, profile(self.read_family).caveat.unwrap_or_default());
+                if r.name == "full" {
+                    ui.colored_label(AMBER,"Full flash includes the loader, service area, program and calibration. Use stable external power throughout. Interrupted reads restart from zero.");
+                    105.0 * 60.0
+                } else {
+                    13.0 * 60.0
+                }
+            } else {
+                r.len as f32 / 120.0 * 0.18 * if self.read_verify { 2.0 } else { 1.0 }
+            };
             ui.label(
                 RichText::new(format!(
                     "About {:.0} min at 9600 baud. Saved to the Dumps library.",
@@ -739,11 +818,19 @@ impl App {
             .show(ui, |ui| {
                 egui::Grid::new("dumps")
                     .striped(true)
-                    .num_columns(8)
-                    .spacing([12.0, 4.0])
+                    .num_columns(9)
+                    .spacing([10.0, 4.0])
                     .show(ui, |ui| {
                         for h in [
-                            "Created", "Module", "Region", "Part", "Size", "Kind", "Checks", "Note",
+                            "Created",
+                            "Module",
+                            "Region",
+                            "VIN suffix",
+                            "Part",
+                            "Size",
+                            "Kind",
+                            "Checks",
+                            "Note",
                         ] {
                             ui.strong(h);
                         }
@@ -760,6 +847,11 @@ impl App {
                             for cell in [
                                 d.meta.ecu.clone(),
                                 d.meta.region.clone(),
+                                if d.meta.vin.is_empty() {
+                                    "—".into()
+                                } else {
+                                    d.meta.vin.get(10..).unwrap_or("—").into()
+                                },
                                 d.meta.part.clone(),
                                 format!("{} KB", d.len / 1024),
                             ] {
@@ -804,6 +896,14 @@ impl App {
                             "Module",
                             format!("{} at 0x{:06X}, {} bytes", d.meta.ecu, d.meta.start, d.len),
                         ),
+                        (
+                            "Vehicle VIN",
+                            if d.meta.vin.is_empty() {
+                                "Not recorded".into()
+                            } else {
+                                format!("{}  ({})", d.meta.vin, d.meta.vin_source)
+                            },
+                        ),
                         ("Part / ident", format!("{}  {}", d.meta.part, d.meta.ident)),
                         ("Source", d.meta.source.clone()),
                         ("SHA-256", d.sha256.clone()),
@@ -814,6 +914,21 @@ impl App {
                         ui.end_row();
                     }
                 });
+            let can_assign = d.meta.vin.is_empty()
+                && vin::valid(&self.vin)
+                && d.meta.source != Conn::Simulator.label();
+            if can_assign && ui.add_enabled(
+                !self.busy(),
+                egui::Button::new(format!("Assign connected VIN {} to this dump", self.vin)),
+            ).on_hover_text("Only use this if you know this dump came from this vehicle. Changes metadata only.").clicked() {
+                match self.store.assign_vin(&d.id,&self.vin){
+                    Ok(_)=>self.refresh_dumps(),
+                    Err(e)=>self.last=Some((false,format!("{e:#}"))),
+                }
+            }
+            if !self.vin.is_empty() && !d.meta.vin.is_empty() && self.vin != d.meta.vin {
+                ui.colored_label(AMBER, "This dump’s VIN differs from the connected vehicle.");
+            }
             for c in &d.meta.checks {
                 ui.colored_label(check_color(c), c);
             }
@@ -865,6 +980,25 @@ impl App {
                         Err(e) => (false, format!("{e:#}")),
                     });
                 }
+                if vin::valid(&d.meta.vin)
+                    && ui
+                        .button("Export with VIN")
+                        .on_hover_text(
+                            "Include the full VIN in the filename. Choose a folder above.",
+                        )
+                        .clicked()
+                {
+                    let dir = PathBuf::from(expand(self.export_path.trim()));
+                    let dest = dir.join(format!("{}_{}.bin", d.meta.vin, d.id));
+                    self.last = Some(if !dir.is_dir() {
+                        (false, "Choose an existing folder for VIN export.".into())
+                    } else {
+                        match self.store.export(&d.id, &dest) {
+                            Ok(()) => (true, format!("Exported to {}", dest.display())),
+                            Err(e) => (false, format!("{e:#}")),
+                        }
+                    });
+                }
                 if ui.button(RichText::new("Delete").color(RED)).clicked() {
                     self.confirm_delete = Some(d.id.clone());
                 }
@@ -889,7 +1023,7 @@ impl App {
             egui::ComboBox::from_id_salt("if")
                 .selected_text(profile(self.import_family).name())
                 .show_ui(ui, |ui| {
-                    for f in [Family::Ms43, Family::Ms42, Family::Gs20] {
+                    for f in [Family::Ms43, Family::Ms42, Family::Gs20, Family::Gs8604] {
                         ui.selectable_value(&mut self.import_family, f, profile(f).label);
                     }
                 });
@@ -1329,7 +1463,7 @@ fn verify_dump(store: &Store, d: &Dump) -> (String, Vec<String>) {
     match store.load(&d.id) {
         Err(e) => (format!("Error: {e:#}"), vec![]),
         Ok((_, data)) => {
-            let fam = [Family::Ms43, Family::Ms42, Family::Gs20]
+            let fam = [Family::Ms43, Family::Ms42, Family::Gs20, Family::Gs8604]
                 .into_iter()
                 .find(|f| profile(*f).name() == d.meta.ecu);
             let lines = match fam {
@@ -1378,6 +1512,8 @@ fn import(store: &Store, path: &str, family: Family, region: &str) -> anyhow::Re
             region: region.into(),
             start: r.start,
             kind: Kind::Import,
+            vin: String::new(),
+            vin_source: String::new(),
             part: String::new(),
             ident: String::new(),
             source: String::new(),

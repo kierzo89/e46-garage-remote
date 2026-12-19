@@ -94,7 +94,8 @@ pub enum WriteSource {
 
 #[derive(Clone, Debug)]
 pub enum Job {
-    Connect(Conn),
+    Connect(Conn, bool),
+    SetVin(String),
     Disconnect,
     Scan,
     Ident(Family),
@@ -163,6 +164,7 @@ pub struct WriteSummary {
 
 pub enum Event {
     Connected(String),
+    Vin(String, String),
     Disconnected,
     Log(String),
     Activity(Activity, String),
@@ -195,6 +197,8 @@ pub struct Worker {
     repaint: Box<dyn Fn() + Send>,
     link: Option<Link<AnyPort>>,
     source: String,
+    vin: String,
+    vin_source: String,
     store: Store,
     stop: StopFlag,
     prepared: Option<(Prepared, bool)>,
@@ -239,6 +243,8 @@ pub fn spawn(
                 repaint,
                 link: None,
                 source: String::new(),
+                vin: String::new(),
+                vin_source: String::new(),
                 store,
                 stop,
                 prepared: None,
@@ -295,8 +301,27 @@ impl Worker {
 
     fn dispatch(&mut self, job: Job) -> Result<String> {
         match job {
-            Job::Connect(conn) => self.connect(conn),
+            Job::Connect(conn, lookup) => self.connect(conn, lookup),
+            Job::SetVin(v) => {
+                if self.link.is_none()
+                    || self.source == Conn::Simulator.label()
+                    || self.vin_source == "OBD"
+                    || (!v.is_empty() && !crate::vin::valid(&v))
+                {
+                    bail!("Invalid VIN or connection")
+                }
+                self.vin = v;
+                self.vin_source = if self.vin.is_empty() {
+                    String::new()
+                } else {
+                    "Manual".into()
+                };
+                self.send(Event::Vin(self.vin.clone(), self.vin_source.clone()));
+                Ok("Vehicle VIN updated for this connection".into())
+            }
             Job::Disconnect => {
+                self.vin.clear();
+                self.vin_source.clear();
                 self.link = None;
                 self.prepared = None;
                 self.send(Event::Disconnected);
@@ -345,9 +370,27 @@ impl Worker {
         }
     }
 
-    fn connect(&mut self, conn: Conn) -> Result<String> {
+    fn connect(&mut self, conn: Conn, lookup: bool) -> Result<String> {
         self.link = None;
         self.prepared = None;
+        self.vin.clear();
+        self.vin_source.clear();
+        if let Conn::Serial(path) = &conn {
+            if lookup {
+                self.send(Event::Activity(
+                    Activity::Reading,
+                    "Reading VIN via OBD (up to 15 seconds)".into(),
+                ));
+                if let Some(v) = crate::vin::read(path) {
+                    self.vin = v;
+                    self.vin_source = "OBD".into();
+                }
+                self.send(Event::Activity(
+                    Activity::Reading,
+                    "Scanning modules".into(),
+                ));
+            }
+        }
         let port = match &conn {
             Conn::Serial(path) => open_serial(path)?,
             Conn::Simulator => AnyPort::Sim(Box::new(SimPort::car())),
@@ -362,6 +405,7 @@ impl Worker {
         ));
         self.source = conn.label();
         self.send(Event::Connected(conn.label()));
+        self.send(Event::Vin(self.vin.clone(), self.vin_source.clone()));
         self.scan()
             .map(|s| format!("connected to {} • {s}", conn.label()))
     }
@@ -391,7 +435,10 @@ impl Worker {
                             None => format!("hardware no. {}: type not known", id.hw_nr),
                         },
                         0x32 => {
-                            if profile(Family::Gs20)
+                            if id.bmw_nr == "7522980" && id.hw_nr == "2H" {
+                                "GS8.60.4 • 20C0 calibration and full flash backup (read only)"
+                                    .into()
+                            } else if profile(Family::Gs20)
                                 .known_parts
                                 .contains(&id.bmw_nr.as_str())
                             {
@@ -482,6 +529,7 @@ impl Worker {
         let r = p
             .region(region)
             .with_context(|| format!("{} has no region {region}", p.label))?;
+        let verify = verify || family == Family::Gs8604;
         let (start, len) = (r.start, r.len);
         let source = self.source.clone();
         let events = self.events.clone();
@@ -547,6 +595,12 @@ impl Worker {
         let findings = check_image(p, start, &image);
         let checks: Vec<String> = findings.iter().map(summary_line).collect();
         let failed = findings.iter().any(|f| f.level == Level::Fail);
+        if failed && family == Family::Gs8604 {
+            bail!(
+                "GS8.60.4 validation failed. Nothing saved. {}",
+                checks.join(", ")
+            );
+        }
         let dump = self.store.save(
             &image,
             Meta {
@@ -554,6 +608,8 @@ impl Worker {
                 region: region.into(),
                 start,
                 kind: Kind::Read,
+                vin: self.vin.clone(),
+                vin_source: self.vin_source.clone(),
                 part: id.bmw_nr.clone(),
                 ident: ident_hex,
                 source,
@@ -689,6 +745,8 @@ impl Worker {
                         region: "cal".into(),
                         start: r.start,
                         kind: Kind::Backup,
+                        vin: self.vin.clone(),
+                        vin_source: self.vin_source.clone(),
                         part: id.bmw_nr.clone(),
                         ident: hex(raw),
                         source: link_source.clone(),
@@ -826,7 +884,8 @@ impl Worker {
 
 fn describe(job: &Job) -> String {
     match job {
-        Job::Connect(c) => format!("Connecting to {}", c.label()),
+        Job::SetVin(_) => "Setting VIN".into(),
+        Job::Connect(c, _) => format!("Connecting to {}", c.label()),
         Job::Disconnect => "Disconnecting".into(),
         Job::Scan => "Scanning modules".into(),
         Job::Ident(f) => format!("Ident {}", profile(*f).label),

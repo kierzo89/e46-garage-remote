@@ -40,6 +40,39 @@ pub fn read_flash_cancellable<P: Port>(
         profile.base,
         profile.base as u64 + profile.flash_len as u64 - 1
     );
+    if profile.family == Family::Gs8604 {
+        ensure!(
+            profile
+                .regions
+                .iter()
+                .any(|r| r.start == start && r.len == len)
+                && link.baud() == 9600,
+            "GS8.60.4 requires cal or full at 9600 baud"
+        );
+        ensure!(!cancelled(), "read cancelled");
+        let reply = link.request(profile.address, &[0])?;
+        let id = crate::ecu::parse_ident(reply.data());
+        ensure!(
+            profile.known_parts.contains(&id.bmw_nr.as_str())
+                && profile.hw_nr == Some(id.hw_nr.as_str()),
+            "Expected GS8.60.4 7522980 / 2H, got {} / {}",
+            id.bmw_nr,
+            id.hw_nr
+        );
+        let label = link.request(profile.address, &profile.read_payload(0x7ffce, 16))?;
+        ensure!(
+            label.data().len() == 16 && label.data().starts_with(GS_LABEL),
+            "Unsupported GS8.60.4 calibration label (expected B223K_0520C0)"
+        );
+        if start == 0 {
+            ensure!(!cancelled(), "read cancelled");
+            let program = link.request(profile.address, &profile.read_payload(0x6ff7c, 16))?;
+            ensure!(
+                program.data().len() == 16 && program.data().starts_with(GS_LABEL),
+                "Unsupported GS8.60.4 program label (expected B223K_0520C0)"
+            );
+        }
+    }
     let end = start + len;
 
     let mut out = Vec::with_capacity(len as usize);
@@ -71,12 +104,27 @@ pub fn read_flash_cancellable<P: Port>(
             .request(profile.address, &payload)
             .with_context(|| format!("reading 0x{n:02X} bytes at 0x{at:06X}"))?;
         let data = reply.data();
+        if profile.family == Family::Gs8604 {
+            ensure!(
+                data.len() == n as usize,
+                "Unexpected GS8.60.4 response size at 0x{at:06X}"
+            );
+        }
         if data.len() < n as usize {
             bail!("read at 0x{at:06X} returned {} of {n} bytes", data.len());
         }
         out.extend_from_slice(&data[..n as usize]);
         at += n;
         progress(at - start);
+    }
+    // Stop before a long second pass if the first full image is invalid.
+    if profile.family == Family::Gs8604 && start == 0 {
+        if let Some(f) = check_image(profile, start, &out)
+            .into_iter()
+            .find(|f| f.level == Level::Fail)
+        {
+            bail!("{}; nothing saved", f.what);
+        }
     }
     Ok(out)
 }
@@ -131,7 +179,7 @@ pub fn check_image(profile: &Profile, start: u32, image: &[u8]) -> Vec<Finding> 
 
     // A C167 vector table is a JMPS (0xFA) every four bytes.
     let base = profile.base;
-    if let Some(v) = at(base, 8) {
+    if let Some(v) = at(base, 8).filter(|_| profile.family != Family::Gs8604) {
         if v[0] == 0xFA && v[4] == 0xFA {
             out.push(finding(
                 Level::Pass,
@@ -198,6 +246,58 @@ pub fn check_image(profile: &Profile, start: u32, image: &[u8]) -> Vec<Finding> 
         }
     }
 
+    if profile.family == Family::Gs8604 {
+        let cal = match (start, image.len()) {
+            (0x70000, 0x10000) => image,
+            (0, 0x80000) => {
+                if !image[0x6ff7c..].starts_with(GS_LABEL) {
+                    out.push(finding(Level::Fail, "GS8.60.4 program label mismatch"));
+                }
+                for (name, begin, end, stored) in [
+                    ("loader", 0, 0x4400, 0x5ffe),
+                    ("program", 0x8000, 0x6ff7c, 0x6fffe),
+                ] {
+                    let expected = u16::from_be_bytes([image[stored], image[stored + 1]]);
+                    let region = &image[begin..end];
+                    if region.iter().all(|b| *b == region[0]) || xmodem(region) != expected {
+                        out.push(finding(
+                            Level::Fail,
+                            format!("GS8.60.4 {name} blank or CRC mismatch"),
+                        ));
+                    } else {
+                        out.push(finding(
+                            Level::Pass,
+                            format!("GS8.60.4 {name} CRC matches ({expected:04X})"),
+                        ));
+                    }
+                }
+                &image[0x70000..]
+            }
+            _ => {
+                out.push(finding(
+                    Level::Fail,
+                    "GS8.60.4 invalid image size or start address",
+                ));
+                return out;
+            }
+        };
+        if cal[0xffce..].starts_with(GS_LABEL)
+            && xmodem(&cal[..0xffce]) == u16::from_be_bytes([cal[0xfffe], cal[0xffff]])
+        {
+            out.push(finding(
+                Level::Pass,
+                format!(
+                    "GS8.60.4 {} calibration CRC matches",
+                    String::from_utf8_lossy(&cal[0xffce..0xffde])
+                ),
+            ));
+        } else {
+            out.push(finding(
+                Level::Fail,
+                "GS8.60.4 calibration label or CRC mismatch",
+            ));
+        }
+    }
     if profile.family == Family::Gs20 {
         if let Some(cal) = profile
             .region("cal")
@@ -242,4 +342,43 @@ fn check_gs20_cal(cal: &[u8], out: &mut Vec<Finding>) {
         Some(v) => out.push(finding(Level::Info, format!("calibration version {v}"))),
         None => out.push(finding(Level::Warn, "no calibration version string found")),
     }
+}
+
+// 20C0 layout: therudywolf/gs860-5hp19 docs/en/11-gs8604-20c0.md §1.
+// CRC excludes the label and trailer, which the second read still compares.
+const GS_LABEL: &[u8] = b"B223K_0520C0";
+fn xmodem(data: &[u8]) -> u16 {
+    let mut crc = 0u16;
+    for &b in data {
+        crc ^= (b as u16) << 8;
+        for _ in 0..8 {
+            crc = if crc & 0x8000 != 0 {
+                (crc << 1) ^ 0x1021
+            } else {
+                crc << 1
+            };
+        }
+    }
+    crc
+}
+
+#[test]
+fn gs8604_checks() {
+    assert_eq!(xmodem(b"123456789"), 0x31c3);
+    let mut cal = vec![0x42; 65536];
+    cal[0xffce..0xffde].copy_from_slice(b"B223K_0520C03S23");
+    let crc = xmodem(&cal[..0xffce]);
+    cal[0xfffe..].copy_from_slice(&crc.to_be_bytes());
+    let valid = |b: &[u8]| {
+        !check_image(crate::ecu::profile(Family::Gs8604), 0x70000, b)
+            .iter()
+            .any(|x| x.level == Level::Fail)
+    };
+    assert!(valid(&cal));
+    assert!(!valid(&cal[..65535]));
+    cal[0xffce] ^= 1;
+    assert!(!valid(&cal));
+    cal[0xffce] ^= 1;
+    cal[123] ^= 1;
+    assert!(!valid(&cal));
 }

@@ -548,7 +548,7 @@ fn cmd_read(a: &LinkArgs, args: ReadArgs) -> Result<()> {
             id.bmw_nr
         );
     }
-    let verify = args.verify;
+    let verify = args.verify || p.family == Family::Gs8604;
     let image = with_fast(&mut link, p, args.fast, |link| {
         let image = read_with_progress(link, p, start, len, "read")?;
         if verify {
@@ -565,6 +565,9 @@ fn cmd_read(a: &LinkArgs, args: ReadArgs) -> Result<()> {
     let findings = check_image(p, start, &image);
     print_findings(&findings);
 
+    if p.family == Family::Gs8604 && findings.iter().any(|f| f.level == Level::Fail) {
+        bail!("GS8.60.4 validation failed. Nothing saved.");
+    }
     write_atomically(&out, &image)?;
     println!(
         "Saved {} bytes (0x{start:06X}-0x{:06X}) to {}",

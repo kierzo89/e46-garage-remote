@@ -61,6 +61,9 @@ pub struct Meta {
     pub kind: Kind,
     /// BMW part number from the ident, if known.
     pub part: String,
+    /// VIN recorded for the connection, empty for unknown or legacy dumps.
+    pub vin: String,
+    pub vin_source: String,
     /// The whole ident reply, hex.
     pub ident: String,
     /// Where it came from: serial port, simulator or file path.
@@ -287,6 +290,26 @@ impl Store {
     pub fn set_note(&self, id: &str, note: &str) -> Result<Dump> {
         let mut d = self.get(id)?;
         d.meta.note = clean(note);
+        Self::replace_metadata(d)
+    }
+
+    /// Explicit assignment only: never infer the car of a legacy file from the cable.
+    pub fn assign_vin(&self, id: &str, vin: &str) -> Result<Dump> {
+        let (mut d, _) = self.load(id)?;
+        ensure!(d.meta.vin.is_empty(), "VIN already recorded");
+        ensure!(
+            vin.len() == 17
+                && vin
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()),
+            "Invalid VIN"
+        );
+        d.meta.vin = vin.into();
+        d.meta.vin_source = "Assigned after capture".into();
+        Self::replace_metadata(d)
+    }
+
+    fn replace_metadata(d: Dump) -> Result<Dump> {
         let tmp = d.dir.join("meta.txt.tmp");
         fs::write(&tmp, render_meta(&d))?;
         fs::rename(tmp, d.dir.join("meta.txt"))?;
@@ -341,6 +364,13 @@ fn render_meta(d: &Dump) -> String {
     s += &format!("start = 0x{:06X}\n", m.start);
     s += &format!("length = {}\n", d.len);
     s += &format!("kind = {}\n", m.kind.as_str());
+    if !m.vin.is_empty() {
+        s += &format!(
+            "vin = {}\nvin_source = {}\n",
+            clean(&m.vin),
+            clean(&m.vin_source)
+        );
+    }
     s += &format!("part = {}\n", clean(&m.part));
     s += &format!("ident = {}\n", clean(&m.ident));
     s += &format!("source = {}\n", clean(&m.source));
@@ -365,6 +395,8 @@ fn parse_meta(id: &str, dir: &Path, text: &str) -> Result<Dump> {
             start: 0,
             kind: Kind::Read,
             part: String::new(),
+            vin: String::new(),
+            vin_source: String::new(),
             ident: String::new(),
             source: String::new(),
             checks: vec![],
@@ -385,6 +417,8 @@ fn parse_meta(id: &str, dir: &Path, text: &str) -> Result<Dump> {
             }
             "length" => d.len = v.parse().unwrap_or(0),
             "kind" => d.meta.kind = Kind::parse(&v),
+            "vin" => d.meta.vin = v,
+            "vin_source" => d.meta.vin_source = v,
             "part" => d.meta.part = v,
             "ident" => d.meta.ident = v,
             "source" => d.meta.source = v,
@@ -405,9 +439,38 @@ fn parse_meta(id: &str, dir: &Path, text: &str) -> Result<Dump> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn legacy_vin_assignment() {
+        let root = tmp();
+        let s = Store::open(&root).unwrap();
+        let old = s
+            .save(
+                &[1, 2, 3],
+                Meta {
+                    vin: String::new(),
+                    vin_source: String::new(),
+                    ..meta()
+                },
+            )
+            .unwrap();
+        assert!(s.get(&old.id).unwrap().meta.vin.is_empty());
+        s.assign_vin(&old.id, &meta().vin).unwrap();
+        assert!(s.assign_vin(&old.id, &meta().vin).is_err());
+        s.set_note(&old.id, "updated").unwrap();
+        let (new, bytes) = s.load(&old.id).unwrap();
+        assert_eq!(new.meta.vin, meta().vin);
+        assert_eq!(new.sha256, old.sha256);
+        assert_eq!(bytes, [1, 2, 3]);
+        fs::remove_dir_all(root).unwrap();
+    }
     fn tmp() -> PathBuf {
-        let p =
-            std::env::temp_dir().join(format!("store-test-{}-{}", std::process::id(), now_ms()));
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let p = std::env::temp_dir().join(format!(
+            "store-test-{}-{}-{}",
+            std::process::id(),
+            now_ms(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         let _ = fs::remove_dir_all(&p);
         p
     }
@@ -419,6 +482,8 @@ mod tests {
             start: 0x70000,
             kind: Kind::Read,
             part: "7545150".into(),
+            vin: "WBAAA12345AB12345".into(),
+            vin_source: "Manual".into(),
             ident: "12 10 A0".into(),
             source: "simulator".into(),
             checks: vec!["ok   calibration word sum and CRC match the data".into()],

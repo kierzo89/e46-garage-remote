@@ -277,13 +277,37 @@ const fn diag_only(
     }
 }
 
-static GS8604: Profile = diag_only(
-    Family::Gs8604,
-    "Bosch GS8.60.4 transmission (ZF 5HP19)",
-    TCU_ADDRESS,
-    "GS8.60.4: ident, fault memory and the 0B 03 status block only. Its flash read and \
-     write commands are not publicly documented, so this tool does not send them.",
-);
+static GS8604: Profile = Profile {
+    family: Family::Gs8604,
+    label: "Bosch GS8.60.4 transmission (ZF 5HP19)",
+    address: TCU_ADDRESS,
+    base: 0,
+    flash_len: 0x80000,
+    chunk: 16,
+    page: 0x1000,
+    hw_nr: Some("2H"),
+    known_parts: &["7522980"],
+    fast_baud: None,
+    marks: &[],
+    masked: &[],
+    regions: &[
+        Region {
+            name: "cal",
+            start: 0x70000,
+            len: 0x10000,
+            what: "20C0 calibration • read only",
+        },
+        Region {
+            name: "full",
+            start: 0,
+            len: 0x80000,
+            what: "20C0 firmware + calibration • read only",
+        },
+    ],
+    caveat: Some(
+        "Experimental GS8.60.4 backup for 7522980 / 2H / 20C0. Two reads and CRC required.",
+    ),
+};
 
 static DSC: Profile = diag_only(
     Family::Dsc,
