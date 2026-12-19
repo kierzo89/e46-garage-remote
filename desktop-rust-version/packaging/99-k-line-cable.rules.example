@@ -1,0 +1,5 @@
+# Optional: give your user access to one FTDI K-line cable (e.g. an
+# "HX D-CAN" / K+DCAN cable) without joining the dialout group. Replace the
+# serial number and user name, then copy to /etc/udev/rules.d/ and run
+#   sudo udevadm control --reload && sudo udevadm trigger
+SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6001", ATTRS{serial}=="YOUR_SERIAL", OWNER="YOUR_USERNAME", MODE="0660"

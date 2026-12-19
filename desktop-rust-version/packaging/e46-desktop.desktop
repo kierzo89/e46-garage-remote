@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=E46 Desktop
+GenericName=BMW E46 diagnostics
+Comment=Read and write the MS43 and GS20 calibration, keep dumps, and work the body controls over a K-line cable
+Exec=e46-desktop
+Icon=e46-desktop
+Terminal=false
+Categories=Utility;Development;
+Keywords=BMW;E46;MS43;GS20;DS2;K-line;ECU;
+StartupWMClass=e46-desktop

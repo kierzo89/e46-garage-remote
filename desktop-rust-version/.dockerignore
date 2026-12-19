@@ -1,0 +1,6 @@
+target
+target-gnu
+dist
+dist-gui
+.git
+*.bin

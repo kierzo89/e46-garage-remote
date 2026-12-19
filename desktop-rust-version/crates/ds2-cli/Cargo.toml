@@ -1,0 +1,18 @@
+[package]
+name = "ds2-cli"
+description = "DS2 (BMW K-line) command-line tool"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ds2"
+path = "src/main.rs"
+
+[dependencies]
+ms4x-ds2 = { path = "../ds2-core" }
+anyhow.workspace = true
+clap.workspace = true
+serialport.workspace = true
